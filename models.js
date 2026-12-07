@@ -39,5 +39,41 @@ window.OP_MODELS = {
     { re: /^消火器$/,                                      file: 'fire_extinguisher.glb' },
     { re: /^観葉植物/,                                     file: 'plant_potted.glb' },
     { re: /^傘立て$/,                                      file: 'umbrella_stand.glb' },
+
+    // ── 現場備品 ──
+    { re: /^段ボール/,                                     file: 'cardboard_box.glb' },
+    { re: /^カラーコーン/,                                 file: 'safety_cone.glb' },
+    { re: /(バリケード|トラ柵|安全柵|工事用柵|コーンバー)/, file: 'barricade_yellow.glb' },
+    { re: /(立入禁止|フロアスタンド|A型看板|安全標識板)/,  file: 'caution_stand_yellow.glb' },
+
+    // ── モニター（大きい/具体的なものを先に） ──
+    { re: /4Kモニター.*32|モニター.*32/,                   file: 'monitor_32_4k.glb' },
+    { re: /モニター.*27/,                                  file: 'monitor_27.glb' },
+    { re: /モニター.*24/,                                  file: 'monitor_24.glb' },
+    { re: /モニター.*21/,                                  file: 'monitor_21.glb' },
+    { re: /^モニター$/,                                    file: 'monitor_24.glb' },
+
+    // ── 本棚（幅指定を先に） ──
+    { re: /^本棚.*W180/,                                  file: 'bookshelf_w180.glb' },
+    { re: /^本棚.*W120/,                                  file: 'bookshelf_w120.glb' },
+    { re: /^本棚.*W90/,                                   file: 'bookshelf_w90.glb' },
+    { re: /^本棚/,                                         file: 'bookshelf_w90.glb' },
+
+    // ── 丸テーブル ──
+    { re: /^丸テーブル.*M/,                                file: 'round_table_m.glb' },
+    { re: /^丸テーブル.*S/,                                file: 'round_table_s.glb' },
+    { re: /^丸テーブル/,                                   file: 'round_table_s.glb' },
+
+    // ── ソファ ──
+    { re: /(1人掛け|1P).*ソファ|ソファ.*(1人|1P)|^ラウンジチェア$/, file: 'sofa_1p.glb' },
+    { re: /ソファ/,                                        file: 'sofa.glb' },
+
+    // ── 袖机・ワゴン ──
+    { re: /^袖机/,                                         file: 'side_cabinet.glb' },
+    { re: /ワゴン/,                                        file: 'desk_wagon.glb' },
+
+    // ── ドア（追加分） ──
+    { re: /^ドア\(引き戸\)|引き戸|引き込み戸/,             file: 'door_sliding_white.glb' },
+    { re: /^両開きドア/,                                   file: 'door_double_white.glb' },
   ]
 };
