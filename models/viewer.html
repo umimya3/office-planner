@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Office Planner — 3Dモデルビューワ</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #242736; --border: #383d54;
+    --accent: #5b8cff; --text: #e8eaf6; --text2: #9da3c8; --text3: #6e7491;
+  }
+  body.light {
+    --bg: #eef2f7; --surface: #ffffff; --surface2: #f1f5f9; --border: #cbd5e1;
+    --accent: #3182ce; --text: #1e293b; --text2: #475569; --text3: #64748b;
+  }
+  body {
+    font-family: 'Segoe UI', 'Yu Gothic UI', sans-serif;
+    background: var(--bg); color: var(--text);
+    height: 100vh; overflow: hidden; display: flex; flex-direction: column;
+  }
+  header {
+    height: 48px; background: var(--surface); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .title span { color: var(--accent); }
+  .spacer { flex: 1; }
+  .btn {
+    background: var(--surface2); border: 1px solid var(--border); color: var(--text2);
+    padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+    transition: all .15s; white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--text); }
+  .btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .main { display: flex; flex: 1; overflow: hidden; }
+  aside {
+    width: 260px; background: var(--surface); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  }
+  .search-wrap { padding: 8px; border-bottom: 1px solid var(--border); }
+  .search {
+    width: 100%; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface2); color: var(--text); font-size: 12px; outline: none;
+  }
+  .search:focus { border-color: var(--accent); }
+  .list { flex: 1; overflow-y: auto; padding: 4px 0; }
+  .item {
+    padding: 8px 12px; cursor: pointer; border-left: 3px solid transparent;
+    transition: background .12s;
+  }
+  .item:hover { background: var(--surface2); }
+  .item.active { background: var(--surface2); border-left-color: var(--accent); }
+  .item-name { font-size: 12px; font-weight: 600; word-break: break-all; }
+  .item-sub { font-size: 10px; color: var(--text3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .stage { flex: 1; position: relative; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hud {
+    position: absolute; top: 12px; left: 12px; background: rgba(20, 24, 34, 0.82);
+    color: #e8eaf6; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px;
+    padding: 10px 12px; font-size: 12px; line-height: 1.6; pointer-events: none;
+    backdrop-filter: blur(6px); max-width: 340px;
+  }
+  .hud b { color: #7aa7ff; }
+  .hint {
+    position: absolute; bottom: 12px; left: 12px; background: rgba(20, 24, 34, 0.72);
+    color: #cbd5e1; border-radius: 6px; padding: 6px 10px; font-size: 11px;
+    pointer-events: none;
+  }
+  .msg {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(15, 17, 23, 0.72); padding: 20px; text-align: center;
+  }
+  .msg.show { display: flex; }
+  .msg-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px 22px; max-width: 460px; font-size: 13px; line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="title"><span>Office Planner</span> 3Dモデルビューワ</div>
+  <div class="spacer"></div>
+  <button class="btn" id="btn-front">正面 (+Z)</button>
+  <button class="btn" id="btn-reset">視点リセット</button>
+  <button class="btn active" id="btn-grid">グリッド</button>
+  <button class="btn" id="btn-spin">自動回転</button>
+  <button class="btn" id="btn-theme">🌓 テーマ</button>
+  <a class="btn" href="../index.html" style="text-decoration:none;">← エディタへ</a>
+</header>
+<div class="main">
+  <aside>
+    <div class="search-wrap">
+      <input class="search" id="search" placeholder="ファイル名 / 家具名で検索...">
+    </div>
+    <div class="list" id="list"></div>
+  </aside>
+  <div class="stage" id="stage">
+    <div class="hud" id="hud">モデルを選択してください</div>
+    <div class="hint">左ドラッグ: 回転 ／ 右ドラッグ: 移動 ／ ホイール: ズーム ／ .glbファイルをドロップしてプレビュー可</div>
+    <div class="msg" id="msg"><div class="msg-box" id="msg-box"></div></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+  if (typeof THREE === 'undefined') document.write('<script src="../three.min.js"><\/script>');
+</script>
+<script src="../GLTFLoader.js"></script>
+<script src="../models.js"></script>
+<script>
+'use strict';
+
+const BUILTIN_FILES = [
+  'air_purifier.glb','barricade_yellow.glb','bookshelf_w120.glb','bookshelf_w180.glb',
+  'bookshelf_w90.glb','cabinet_steel.glb','cardboard_box.glb','cart_flat.glb',
+  'caution_stand_yellow.glb','chair_office.glb','copier_desktop.glb','desk_steel.glb',
+  'desk_wagon.glb','deskmat_green.glb','door_double_white.glb','door_sliding_white.glb',
+  'door_swing_white.glb','fan_home.glb','fire_extinguisher.glb','fridge_retro.glb',
+  'kettle_electric_pot.glb','ladder_alu.glb','laptop_black.glb','locker_3row_steel.glb',
+  'locker_small.glb','microwave_oven.glb','monitor_21.glb','monitor_24.glb',
+  'monitor_27.glb','monitor_32_4k.glb','partition_low.glb','phone_office_white.glb',
+  'plant_potted.glb','printer_home.glb','round_table_m.glb','round_table_s.glb',
+  'safety_cone.glb','server_rack.glb','shredder_office.glb','side_cabinet.glb',
+  'sofa.glb','sofa_1p.glb','table_meeting_folding.glb','trash_45l_lid.glb',
+  'trash_90l_open.glb','umbrella_stand.glb','washbasin_unit.glb','whiteboard_wall.glb',
+  'workbench_steel.glb'
+];
+
+// models.js からの登録ファイルも統合
+const fileRuleMap = new Map();
+BUILTIN_FILES.forEach(f => fileRuleMap.set(f, []));
+if (window.OP_MODELS && Array.isArray(window.OP_MODELS.rules)) {
+  for (const r of window.OP_MODELS.rules) {
+    if (!r.file) continue;
+    if (!fileRuleMap.has(r.file)) fileRuleMap.set(r.file, []);
+    fileRuleMap.get(r.file).push(r.re.source);
+  }
+}
+const allFiles = Array.from(fileRuleMap.keys()).sort();
+
+// Three.js セットアップ
+const stage = document.getElementById('stage');
+const hud = document.getElementById('hud');
+const msg = document.getElementById('msg');
+const msgBox = document.getElementById('msg-box');
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1117);
+
+const camera = new THREE.PerspectiveCamera(45, stage.clientWidth / stage.clientHeight, 0.05, 100);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(stage.clientWidth, stage.clientHeight);
+renderer.shadowMap.enabled = true;
+stage.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x384258, 0.75));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+dirLight.position.set(3, 6, 4);
+dirLight.castShadow = true;
+scene.add(dirLight);
+const backLight = new THREE.DirectionalLight(0xdbeafe, 0.35);
+backLight.position.set(-3, 4, -4);
+scene.add(backLight);
+
+const gridGroup = new THREE.Group();
+const gridMain = new THREE.GridHelper(6, 6, 0x4b5563, 0x262b38);
+const gridFine = new THREE.GridHelper(6, 60, 0x262b38, 0x1b1f2a);
+gridFine.position.y = -0.001;
+gridGroup.add(gridMain, gridFine);
+// 正面 (+Z) 方向の矢印マーカー
+const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.01, 0), 1.4, 0x5b8cff, 0.18, 0.10);
+gridGroup.add(arrow);
+scene.add(gridGroup);
+
+const modelRoot = new THREE.Group();
+scene.add(modelRoot);
+
+// カメラ簡易Orbit制御
+let yaw = 0.65, pitch = 0.45, dist = 2.6;
+const target = new THREE.Vector3(0, 0.5, 0);
+let autoSpin = false;
+
+function updateCamera() {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  camera.position.set(
+    target.x + dist * cp * Math.sin(yaw),
+    target.y + dist * sp,
+    target.z + dist * cp * Math.cos(yaw)
+  );
+  camera.lookAt(target);
+}
+updateCamera();
+
+let dragMode = null, prevX = 0, prevY = 0;
+renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+renderer.domElement.addEventListener('mousedown', e => {
+  dragMode = e.button === 2 ? 'pan' : 'rot';
+  prevX = e.clientX; prevY = e.clientY;
+});
+window.addEventListener('mouseup', () => { dragMode = null; });
+window.addEventListener('mousemove', e => {
+  if (!dragMode) return;
+  const dx = e.clientX - prevX, dy = e.clientY - prevY;
+  prevX = e.clientX; prevY = e.clientY;
+  if (dragMode === 'rot') {
+    yaw -= dx * 0.008;
+    pitch = Math.max(-0.2, Math.min(1.45, pitch + dy * 0.008));
+  } else if (dragMode === 'pan') {
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const panScale = dist * 0.0018;
+    target.addScaledVector(right, -dx * panScale);
+    target.y = Math.max(-1, Math.min(3, target.y + dy * panScale));
+  }
+  updateCamera();
+});
+renderer.domElement.addEventListener('wheel', e => {
+  e.preventDefault();
+  dist = Math.max(0.4, Math.min(18, dist * (e.deltaY > 0 ? 1.12 : 0.89)));
+  updateCamera();
+}, { passive: false });
+
+window.addEventListener('resize', () => {
+  camera.aspect = stage.clientWidth / stage.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(stage.clientWidth, stage.clientHeight);
+});
+
+// モデル表示処理
+function clearModel() {
+  while (modelRoot.children.length) modelRoot.remove(modelRoot.children[0]);
+}
+
+function showLoadedGLTF(gltf, label) {
+  clearModel();
+  msg.classList.remove('show');
+  const tpl = gltf.scene;
+  const seen = new Set();
+  let meshCount = 0;
+  tpl.traverse(n => {
+    if (!n.isMesh) return;
+    meshCount++;
+    n.castShadow = true; n.receiveShadow = true;
+    (Array.isArray(n.material) ? n.material : [n.material]).forEach(m => {
+      if (!m || seen.has(m)) return; seen.add(m);
+      if (m.map) { m.map.encoding = THREE.LinearEncoding; m.map.needsUpdate = true; }
+      if (m.color && m.color.convertLinearToSRGB) m.color.convertLinearToSRGB();
+    });
+  });
+
+  const box = new THREE.Box3().setFromObject(tpl);
+  const size = new THREE.Vector3(), center = new THREE.Vector3();
+  box.getSize(size); box.getCenter(center);
+
+  // Office Planner本体と同じルール: XZセンタリング、Y底面=0
+  tpl.position.set(-center.x, -box.min.y, -center.z);
+  modelRoot.add(tpl);
+
+  target.set(0, Math.max(0.15, size.y * 0.45), 0);
+  const maxDim = Math.max(size.x, size.y, size.z, 0.4);
+  dist = maxDim * 2.2;
+  updateCamera();
+
+  const rules = fileRuleMap.get(label) || [];
+  hud.innerHTML =
+    `<b>${label}</b><br>` +
+    `サイズ(実寸): 幅 ${size.x.toFixed(3)}m × 奥行 ${size.z.toFixed(3)}m × 高さ ${size.y.toFixed(3)}m<br>` +
+    `メッシュ数: ${meshCount}` +
+    (rules.length ? `<br><span style="color:#94a3b8;font-size:11px;">ルール: ${rules.join(' / ')}</span>` : '');
+}
+
+const loader = new THREE.GLTFLoader();
+let currentFile = null;
+
+function loadModel(filename) {
+  currentFile = filename;
+  document.querySelectorAll('.item').forEach(el => el.classList.toggle('active', el.dataset.file === filename));
+  hud.innerHTML = `<b>${filename}</b><br>読み込み中...`;
+  loader.load('./' + filename, gltf => {
+    showLoadedGLTF(gltf, filename);
+  }, undefined, err => {
+    clearModel();
+    hud.innerHTML = `<b>${filename}</b><br>読み込みエラー`;
+    msgBox.innerHTML =
+      `<b>${filename}</b> を読み込めませんでした。<br>` +
+      (location.protocol === 'file:'
+        ? 'ブラウザのセキュリティ制約により <code>file://</code> 直開きでは読み込めません。<br>ローカルHTTPサーバー経由またはGitHub Pagesで開くか、<code>.glb</code> ファイルをこの画面にドラッグ＆ドロップしてください。'
+        : 'ファイルが存在しないか破損している可能性があります。');
+    msg.classList.add('show');
+  });
+}
+
+// ドラッグ＆ドロップ対応（file:// 直開きでもテスト可能）
+stage.addEventListener('dragover', e => e.preventDefault());
+stage.addEventListener('drop', e => {
+  e.preventDefault();
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    loader.parse(reader.result, '', gltf => showLoadedGLTF(gltf, f.name + ' (ドロップ)'));
+  };
+  reader.readAsArrayBuffer(f);
+});
+
+// サイドバー一覧
+const listEl = document.getElementById('list');
+const searchEl = document.getElementById('search');
+function renderList() {
+  const q = searchEl.value.trim().toLowerCase();
+  listEl.innerHTML = '';
+  const filtered = allFiles.filter(f => {
+    if (!q) return true;
+    const rules = (fileRuleMap.get(f) || []).join(' ').toLowerCase();
+    return f.toLowerCase().includes(q) || rules.includes(q);
+  });
+  for (const f of filtered) {
+    const div = document.createElement('div');
+    div.className = 'item' + (currentFile === f ? ' active' : '');
+    div.dataset.file = f;
+    const rules = fileRuleMap.get(f) || [];
+    div.innerHTML = `<div class="item-name">${f}</div><div class="item-sub">${rules.join(', ') || 'ルール未登録'}</div>`;
+    div.onclick = () => loadModel(f);
+    listEl.appendChild(div);
+  }
+}
+searchEl.addEventListener('input', renderList);
+renderList();
+
+// コントロールボタン
+document.getElementById('btn-front').onclick = () => { yaw = 0; pitch = 0.22; updateCamera(); };
+document.getElementById('btn-reset').onclick = () => { yaw = 0.65; pitch = 0.45; updateCamera(); };
+document.getElementById('btn-grid').onclick = function () {
+  gridGroup.visible = !gridGroup.visible;
+  this.classList.toggle('active', gridGroup.visible);
+};
+document.getElementById('btn-spin').onclick = function () {
+  autoSpin = !autoSpin;
+  this.classList.toggle('active', autoSpin);
+};
+document.getElementById('btn-theme').onclick = () => {
+  const light = document.body.classList.toggle('light');
+  scene.background = new THREE.Color(light ? 0xeef2f7 : 0x0f1117);
+};
+
+// URLクエリ ?file=xxx 対応
+const paramFile = new URLSearchParams(location.search).get('file');
+loadModel((paramFile && fileRuleMap.has(paramFile)) ? paramFile : allFiles[0]);
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (autoSpin && !dragMode) {
+    yaw += 0.008;
+    updateCamera();
+  }
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
