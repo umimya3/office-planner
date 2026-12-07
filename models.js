@@ -5,6 +5,7 @@ window.OP_MODELS = {
     { re: /^デスク W(120|140|160)$/,                       file: 'desk_steel.glb' },
     { re: /^(オフィスチェア|ハイバックチェア)$/,            file: 'chair_office.glb' },
     { re: /^キャビネット$/,                                file: 'cabinet_steel.glb' },
+    { re: /^個人ロッカー\(小-2連\)$/,                       file: 'locker_small.glb', repeatY: 2 },
     { re: /^個人ロッカー/,                                 file: 'locker_small.glb' },
     { re: /^ロッカー 3連$/,                                file: 'locker_3row_steel.glb' },
     { re: /^ロッカー 6連$/,                                file: 'locker_3row_steel.glb', repeatX: 2 },
@@ -25,6 +26,7 @@ window.OP_MODELS = {
     // ── 追加備品・家電・構造 ──
     { re: /^扇風機/,                                       file: 'fan_home.glb' },
     { re: /^空気清浄機$/,                                  file: 'air_purifier.glb' },
+    { re: /^ドア\(開き戸・逆\)$/,                        file: 'door_swing_white.glb', flipX: true },
     { re: /^ドア\(開き戸\)$/,                            file: 'door_swing_white.glb' },
     { re: /^ゴミ箱 90L|^リサイクルBOX$/,                   file: 'trash_90l_open.glb' },
     { re: /^ゴミ箱/,                                       file: 'trash_45l_lid.glb' },

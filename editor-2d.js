@@ -317,6 +317,7 @@ function drawObject(obj){
     ctx.restore(); return;
   }
   if(obj.doorArc){
+    if(obj.doorFlip || /開き戸・逆/.test(obj.defName||obj.name||'')) ctx.scale(-1,1);
     ctx.strokeStyle=edgeC(.9); ctx.lineWidth=2; ctx.fillStyle=fillC(.25);
     ctx.beginPath(); ctx.arc(-pw/2,-ph/2,pw,0,Math.PI/2); ctx.lineTo(-pw/2,-ph/2); ctx.closePath();
     ctx.fill(); ctx.stroke();

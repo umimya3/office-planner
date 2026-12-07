@@ -2,8 +2,8 @@
 'use strict';
 
 // バージョン情報
-const APP_VERSION = 'v1.14.0';
-const APP_UPDATED = '2026-11-26';
+const APP_VERSION = 'v1.14.1';
+const APP_UPDATED = '2026-12-07';
 window._opAppInfo = {version:APP_VERSION, updated:APP_UPDATED};
 
 if(typeof GENBA_DEFS !== 'undefined' && Array.isArray(GENBA_DEFS) && typeof FURN_DEFS !== 'undefined'){
@@ -39,13 +39,12 @@ const DEFAULT_LAYERS = [
   {id:3, name:'電気配線',     color:'#ffcc00', visible:true},
   {id:4, name:'LAN',          color:'#4488ff', visible:true},
   {id:5, name:'その他',       color:'#9da3c8', visible:true},
-  {id:6, name:'人物スポーン', color:'#ff9800', visible:true},
 ];
 window._opDefaultLayers = DEFAULT_LAYERS;
 
 let layers = JSON.parse(JSON.stringify(DEFAULT_LAYERS));
 let activeLayerId = 1;
-let nextLayerId = 7;
+let nextLayerId = 6;
 let savedPersons = []; // 旧データ互換保持用
 
 Object.defineProperty(window,'_activeLayerId2',{get:()=>activeLayerId,set:(v)=>{activeLayerId=v;},configurable:true});
@@ -56,7 +55,12 @@ function isLayerVisible(lid){ const l=layers.find(x=>x.id===lid); return l?l.vis
 window.isLayerVisible = isLayerVisible;
 
 function migrateLayerIds(){
-  for(const o of objects){ if(o.layerId==null) o.layerId=(o.isWindow||o.isDoor||o.isStair)?2:1; }
+  for(const o of objects){
+    const nm=(o.defName||'')+(o.name||'');
+    if(o.isSpawn||/人物スポーン/.test(nm)) o.layerId=5;
+    else if(o.layerId===5 && /ゴミ箱|ロッカー/.test(nm)) o.layerId=1;
+    else if(o.layerId==null) o.layerId=(o.isWindow||o.isDoor||o.isStair)?2:1;
+  }
   for(const ln of lines){
     if(ln.layerId==null){
       ln.layerId = ln.typeId==='electric'?3 : ln.typeId==='lan'?4 : ln.typeId==='wall_line'?2 : 5;
@@ -94,17 +98,23 @@ window._opRestoreLayers = function(state){
     }
   }
   if(okLayers.length>0){
-    layers=okLayers; nextLayerId=Math.max(...okLayers.map(l=>l.id),6)+1;
+    layers=okLayers; nextLayerId=Math.max(...okLayers.map(l=>l.id),5)+1;
     activeLayerId=okLayers.some(l=>l.id===state.activeLayerId)?state.activeLayerId:okLayers[0].id;
   } else {
-    layers=JSON.parse(JSON.stringify(DEFAULT_LAYERS)); nextLayerId=7; activeLayerId=1;
+    layers=JSON.parse(JSON.stringify(DEFAULT_LAYERS)); nextLayerId=6; activeLayerId=1;
     if(!hadLayers) showToast('旧データを読み込みました。レイヤーはデフォルトに設定されました。');
   }
   savedPersons = Array.isArray(state.persons) ? JSON.parse(JSON.stringify(state.persons)) : [];
   const ids=new Set(layers.map(l=>l.id));
   for(const o of objects) if(o.layerId!=null&&!ids.has(o.layerId)) o.layerId=ids.has(1)?1:layers[0].id;
   for(const l of lines)   if(l.layerId!=null&&!ids.has(l.layerId)) l.layerId=ids.has(5)?5:layers[0].id;
-  migrateLayerIds(); updateActiveBadge();
+  migrateLayerIds();
+  const spawnLy=layers.find(l=>l.id===6&&l.name==='人物スポーン');
+  if(spawnLy && !objects.some(o=>o.layerId===6) && !lines.some(l=>l.layerId===6)){
+    layers=layers.filter(l=>l.id!==6);
+    if(activeLayerId===6) activeLayerId=5;
+  }
+  updateActiveBadge();
   if(currentTab==='layers') buildLayerPanel();
 };
 window._opLayerSnapshot = ()=>({
@@ -209,8 +219,8 @@ function placeObject(def){
     y:parseFloat((roomH/2-(def.h||0.5)/2).toFixed(3)),
     w:def.w, h:def.h, color:def.color, icon:def.icon||'▪', rot:0,
     round:!!def.round, isDoor:!!def.isDoor, isWindow:!!def.isWindow,
-    doorArc:!!def.doorArc, isStair:!!def.isStair, isComment:!!def.isComment, isSpawn:!!def.isSpawn,
-    layerId:(def.isSpawn||/人物スポーン/.test(def.name||'')) ? (window._opSpawnLayerId||6) : ((def.isDoor||def.isWindow||def.isStair) ? 2 : activeLayerId)
+    doorArc:!!def.doorArc, doorFlip:!!def.doorFlip, isStair:!!def.isStair, isComment:!!def.isComment, isSpawn:!!def.isSpawn,
+    layerId:(def.isSpawn||/人物スポーン/.test(def.name||'')||def.isComment) ? 5 : ((def.isDoor||def.isWindow||def.isStair||currentTab==='structure') ? 2 : (activeLayerId>=6 ? activeLayerId : 1))
   };
   objects.push(obj);
   selectedIds.clear(); selectedIds.add(obj.id); selectedLineIds.clear();
@@ -320,10 +330,11 @@ function buildSidebar(tab){
   if(tab==='lines'){ content.appendChild(buildLinePanel()); return; }
 
   let defs;
-  if(tab==='furniture')      defs = FURN_DEFS.filter(d=>!d.cat.startsWith('現場-'));
+  if(tab==='furniture')      defs = FURN_DEFS.filter(d=>!d.cat.startsWith('現場-') && d.cat!=='その他');
   else if(tab==='structure') defs = STRUCT_DEFS;
   else if(tab==='genba')     defs = FURN_DEFS.filter(d=>d.cat.startsWith('現場-'));
   else if(tab==='office')    defs = OFFICE_DEFS;
+  else if(tab==='other')     defs = FURN_DEFS.filter(d=>d.cat==='その他');
   else return;
 
   const itemList = document.createElement('div'); itemList.id = 'sb-item-list';

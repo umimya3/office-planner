@@ -39,6 +39,7 @@ const FURN_DEFS = [
   {cat:'収納',name:'ワゴン',w:0.4,h:0.5,color:'#8858b0',icon:'🗄'},
   {cat:'収納',name:'シューズBOX',w:0.6,h:0.35,color:'#7048a0',icon:'📦'},
   {cat:'収納',name:'個人ロッカー(小)',w:0.35,h:0.35,color:'#e5decb',icon:'🗄'},
+  {cat:'収納',name:'個人ロッカー(小-2連)',w:0.35,h:0.35,color:'#e5decb',icon:'🗄'},
   
   // OA機器
   {cat:'OA',name:'コピー機',w:0.65,h:0.7,color:'#e8c55a',icon:'🖨'},
@@ -47,25 +48,24 @@ const FURN_DEFS = [
   {cat:'OA',name:'ルーター/SW',w:0.3,h:0.2,color:'#c8a030',icon:'🌐'},
   {cat:'OA',name:'モニター',w:0.5,h:0.1,color:'#d4b040',icon:'🖥'},
   {cat:'OA',name:'電話機',w:0.2,h:0.2,color:'#e0c060',icon:'📞'},
+  // 家電・日用品
+  {cat:'家電・日用品',name:'ゴミ箱',w:0.3,h:0.3,color:'#888',icon:'🗑',round:true},
+  {cat:'家電・日用品',name:'ゴミ箱 45L(蓋つき)',w:0.32,h:0.42,color:'#7c858e',icon:'🗑'},
+  {cat:'家電・日用品',name:'ゴミ箱 90L(蓋なし)',w:0.42,h:0.55,color:'#606972',icon:'🗑'},
+  {cat:'家電・日用品',name:'電気ポット',w:0.22,h:0.28,color:'#e6dfd0',icon:'🫖'},
+
+  {cat:'家電・日用品',name:'コーヒーメーカー',w:0.3,h:0.3,color:'#6ec6ca',icon:'☕'},
+  {cat:'家電・日用品',name:'冷蔵庫',w:0.6,h:0.65,color:'#50aab5',icon:'🧊'},
+  {cat:'家電・日用品',name:'電子レンジ',w:0.5,h:0.4,color:'#5abac5',icon:'🍱'},
+
+  {cat:'家電・日用品',name:'傘立て',w:0.25,h:0.25,color:'#70a0b0',icon:'☂',round:true},
+  {cat:'家電・日用品',name:'時計',w:0.3,h:0.3,color:'#a0a0c0',icon:'🕐',round:true},
+  {cat:'家電・日用品',name:'消火器',w:0.2,h:0.2,color:'#e05050',icon:'🧯',round:true},
+
+  {cat:'家電・日用品',name:'観葉植物 大',w:0.5,h:0.5,color:'#4caf7d',icon:'🌿',round:true},
+  {cat:'家電・日用品',name:'観葉植物 小',w:0.3,h:0.3,color:'#4caf7d',icon:'🌿',round:true},
+
   // その他
-  
-  
-  {cat:'その他',name:'ゴミ箱',w:0.3,h:0.3,color:'#888',icon:'🗑',round:true},
-  {cat:'その他',name:'ゴミ箱 45L(蓋つき)',w:0.32,h:0.42,color:'#7c858e',icon:'🗑'},
-  {cat:'その他',name:'ゴミ箱 90L(蓋なし)',w:0.42,h:0.55,color:'#606972',icon:'🗑'},
-  {cat:'その他',name:'電気ポット',w:0.22,h:0.28,color:'#e6dfd0',icon:'🫖'},
-
-  {cat:'その他',name:'コーヒーメーカー',w:0.3,h:0.3,color:'#6ec6ca',icon:'☕'},
-  {cat:'その他',name:'冷蔵庫',w:0.6,h:0.65,color:'#50aab5',icon:'🧊'},
-  {cat:'その他',name:'電子レンジ',w:0.5,h:0.4,color:'#5abac5',icon:'🍱'},
-
-  {cat:'その他',name:'傘立て',w:0.25,h:0.25,color:'#70a0b0',icon:'☂',round:true},
-  {cat:'その他',name:'時計',w:0.3,h:0.3,color:'#a0a0c0',icon:'🕐',round:true},
-  {cat:'その他',name:'消火器',w:0.2,h:0.2,color:'#e05050',icon:'🧯',round:true},
-
-  {cat:'その他',name:'観葉植物 大',w:0.5,h:0.5,color:'#4caf7d',icon:'🌿',round:true},
-  {cat:'その他',name:'観葉植物 小',w:0.3,h:0.3,color:'#4caf7d',icon:'🌿',round:true},
-
   {cat:'その他',name:'人物スポーン',w:0.5,h:0.5,color:'#ff9800',icon:'👤',round:true,isSpawn:true},
 
 ];
@@ -85,6 +85,7 @@ const STRUCT_DEFS = [
   {cat:'窓・ドア',name:'窓 W90',w:0.9,h:0.15,color:'#88d4f0',icon:'🪟',isWindow:true},
   {cat:'窓・ドア',name:'ドア(引き戸)',w:0.9,h:0.1,color:'#c4a870',icon:'🚪',isDoor:true},
   {cat:'窓・ドア',name:'ドア(開き戸)',w:0.9,h:0.9,color:'#c4a870',icon:'🚪',isDoor:true,doorArc:true},
+  {cat:'窓・ドア',name:'ドア(開き戸・逆)',w:0.9,h:0.9,color:'#c4a870',icon:'🚪',isDoor:true,doorArc:true,doorFlip:true},
   {cat:'窓・ドア',name:'両開きドア',w:1.8,h:0.1,color:'#c4a870',icon:'🚪',isDoor:true},
   {cat:'窓・ドア',name:'引き込み戸',w:0.9,h:0.08,color:'#d4b880',icon:'🚪',isDoor:true},
   // 設備

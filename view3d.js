@@ -1,4 +1,4 @@
-/* 2D/3D ビュー切替 + Three.js 3Dエンジン + 時間帯照明 + 在室シミュレーション + テーマ同期 */
+/* 2D/3D ビュー切替 + Three.js 3Dエンジン + 時間帯照明 + 障害物回避シミュレーション */
 (function(){
 'use strict';
 
@@ -176,6 +176,7 @@ let t3Scene, t3Camera, t3Renderer, t3Clock;
 let t3Ambient=null, t3Hemi=null, t3Sun=null, t3RoomLight=null;
 let t3TimeOfDay='noon';
 let t3PickAbles=[], t3LabelSprites=[], t3People=[], t3Seats=[], t3SpawnPoints=[];
+let t3Desks=[], t3Nav=null, t3PathCache=new Map();
 let t3Target={}, t3CorridorZ=2.75;
 let t3CamTarget, t3CamRadius=10, t3CamTheta, t3CamPhi=1.0, t3TopMode=false;
 let t3AnimId=null;
@@ -197,7 +198,205 @@ const STATE_LABEL3={DESK:'デスク',COPIER:'コピー機',WORKBENCH:'作業台'
 
 function mulberry32_3(seed){ return function(){ seed|=0; seed=seed+0x6D2B79F5|0; let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
 function weightedPick3(rng,list){ const tot=list.reduce((s,x)=>s+x.w,0); let r=rng()*tot; for(const i of list){if((r-=i.w)<=0)return i;} return list[list.length-1]; }
-function buildPath3(a,b){ if(Math.abs(a.x-b.x)<.01&&Math.abs(a.z-b.z)<.01)return[a,b]; return[a,{x:a.x,z:t3CorridorZ},{x:b.x,z:t3CorridorZ},b]; }
+
+// ─── 矩形変換 & 障害物回避ナビゲーション ────────────────────
+function closestPtOnObj(px, pz, o){
+  const cx=o.x+o.w/2, cz=o.y+o.h/2, rad=-(o.rot||0)*Math.PI/180;
+  const dx=px-cx, dz=pz-cz, cs=Math.cos(rad), sn=Math.sin(rad);
+  const lx=dx*cs-dz*sn, lz=dx*sn+dz*cs;
+  const hw=o.w/2, hh=o.h/2;
+  const clx=Math.max(-hw,Math.min(hw,lx)), clz=Math.max(-hh,Math.min(hh,lz));
+  const wx=cx+clx*cs+clz*sn, wz=cz-clx*sn+clz*cs;
+  return { x:wx, z:wz, dist:Math.hypot(px-wx, pz-wz), lx, lz, hw, hh, cx, cz };
+}
+
+function createNavGrid(rW, rH, obstacles){
+  const cell=Math.max(0.18, Math.min(0.28, Math.max(rW, rH)/55));
+  const cols=Math.max(4, Math.ceil(rW/cell)), rows=Math.max(4, Math.ceil(rH/cell));
+  const blocked=new Uint8Array(cols*rows);
+  const PAD=0.19;
+  for(let gz=0; gz<rows; gz++){
+    const pz=(gz+0.5)*cell;
+    for(let gx=0; gx<cols; gx++){
+      const px=(gx+0.5)*cell;
+      if(px<0.10 || px>rW-0.10 || pz<0.10 || pz>rH-0.10){ blocked[gz*cols+gx]=1; continue; }
+      for(const ob of obstacles){
+        if(closestPtOnObj(px, pz, ob).dist < PAD){ blocked[gz*cols+gx]=1; break; }
+      }
+    }
+  }
+  return { rW, rH, cell, cols, rows, blocked };
+}
+
+function navToCell(nav, x, z){
+  return {
+    gx: Math.max(0, Math.min(nav.cols-1, Math.floor(x/nav.cell))),
+    gz: Math.max(0, Math.min(nav.rows-1, Math.floor(z/nav.cell)))
+  };
+}
+function navCellCenter(nav, gx, gz){ return { x:(gx+0.5)*nav.cell, z:(gz+0.5)*nav.cell }; }
+
+function findNearestFreeCell(nav, x, z){
+  const start=navToCell(nav, x, z), idx0=start.gz*nav.cols+start.gx;
+  if(!nav.blocked[idx0]) return start;
+  const seen=new Uint8Array(nav.cols*nav.rows);
+  const q=[start]; seen[idx0]=1;
+  let head=0;
+  const dirs=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+  while(head<q.length){
+    const cur=q[head++];
+    for(const [dx,dz] of dirs){
+      const nx=cur.gx+dx, nz=cur.gz+dz;
+      if(nx<0||nx>=nav.cols||nz<0||nz>=nav.rows) continue;
+      const ni=nz*nav.cols+nx;
+      if(seen[ni]) continue;
+      if(!nav.blocked[ni]) return {gx:nx,gz:nz};
+      seen[ni]=1; q.push({gx:nx,gz:nz});
+    }
+  }
+  return start;
+}
+
+function lineClear(nav, ax, az, bx, bz){
+  const d=Math.hypot(bx-ax, bz-az), steps=Math.max(1, Math.ceil(d/(nav.cell*0.4)));
+  for(let i=1; i<steps; i++){
+    const t=i/steps, c=navToCell(nav, ax+(bx-ax)*t, az+(bz-az)*t);
+    if(nav.blocked[c.gz*nav.cols+c.gx]) return false;
+  }
+  return true;
+}
+
+function runAStar(nav, sCell, eCell, allowBlocked){
+  const N=nav.cols*nav.rows, si=sCell.gz*nav.cols+sCell.gx, ei=eCell.gz*nav.cols+eCell.gx;
+  if(si===ei) return [sCell];
+  const gScore=new Float32Array(N).fill(1e9);
+  const fScore=new Float32Array(N).fill(1e9);
+  const parent=new Int32Array(N).fill(-1);
+  const closed=new Uint8Array(N);
+  const open=[si];
+  gScore[si]=0; fScore[si]=Math.hypot(eCell.gx-sCell.gx, eCell.gz-sCell.gz);
+
+  const dirs=[[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,1.414],[-1,1,1.414],[1,-1,1.414],[-1,-1,1.414]];
+  let iter=0;
+  while(open.length && iter++<10000){
+    let bestPos=0;
+    for(let i=1;i<open.length;i++) if(fScore[open[i]]<fScore[open[bestPos]]) bestPos=i;
+    const ci=open[bestPos];
+    open[bestPos]=open[open.length-1]; open.pop();
+    if(ci===ei){
+      const out=[]; let k=ei;
+      while(k!==-1){ out.push({gx:k%nav.cols, gz:Math.floor(k/nav.cols)}); k=parent[k]; }
+      return out.reverse();
+    }
+    closed[ci]=1;
+    const cx=ci%nav.cols, cz=Math.floor(ci/nav.cols);
+    for(const [dx,dz,cost] of dirs){
+      const nx=cx+dx, nz=cz+dz;
+      if(nx<0||nx>=nav.cols||nz<0||nz>=nav.rows) continue;
+      const ni=nz*nav.cols+nx;
+      if(closed[ni]) continue;
+      if(nav.blocked[ni] && !allowBlocked) continue;
+      if(dx!==0 && dz!==0 && !allowBlocked){
+        if(nav.blocked[cz*nav.cols+nx] || nav.blocked[nz*nav.cols+cx]) continue;
+      }
+      const stepCost = cost * (nav.blocked[ni] ? 40 : 1);
+      const ng = gScore[ci] + stepCost;
+      if(ng < gScore[ni]){
+        parent[ni]=ci; gScore[ni]=ng;
+        fScore[ni]=ng + Math.hypot(eCell.gx-nx, eCell.gz-nz);
+        if(!open.includes(ni)) open.push(ni);
+      }
+    }
+  }
+  return null;
+}
+
+function buildPath3(a, b){
+  if(Math.hypot(a.x-b.x, a.z-b.z) < 0.05) return [{x:a.x,z:a.z},{x:b.x,z:b.z}];
+  if(!t3Nav) return [{x:a.x,z:a.z},{x:b.x,z:b.z}];
+  const key = `${Math.round(a.x*20)},${Math.round(a.z*20)}->${Math.round(b.x*20)},${Math.round(b.z*20)}`;
+  if(t3PathCache.has(key)) return t3PathCache.get(key);
+
+  const sCell=findNearestFreeCell(t3Nav, a.x, a.z);
+  const eCell=findNearestFreeCell(t3Nav, b.x, b.z);
+  let cells=runAStar(t3Nav, sCell, eCell, false);
+  let usedPenalty=false;
+  if(!cells){ cells=runAStar(t3Nav, sCell, eCell, true); usedPenalty=true; }
+
+  let pts;
+  if(!cells){
+    pts=[{x:a.x,z:a.z},{x:b.x,z:b.z}];
+  } else {
+    const raw=cells.map(c=>navCellCenter(t3Nav, c.gx, c.gz));
+    raw[0]=navCellCenter(t3Nav, sCell.gx, sCell.gz);
+    raw[raw.length-1]=navCellCenter(t3Nav, eCell.gx, eCell.gz);
+    if(!usedPenalty && raw.length>2){
+      pts=[raw[0]]; let i=0;
+      while(i<raw.length-1){
+        let j=raw.length-1;
+        while(j>i+1 && !lineClear(t3Nav, raw[i].x, raw[i].z, raw[j].x, raw[j].z)) j--;
+        pts.push(raw[j]); i=j;
+      }
+    } else {
+      pts=raw;
+    }
+    if(Math.hypot(a.x-pts[0].x, a.z-pts[0].z)>0.03) pts.unshift({x:a.x,z:a.z});
+    if(Math.hypot(b.x-pts[pts.length-1].x, b.z-pts[pts.length-1].z)>0.03) pts.push({x:b.x,z:b.z});
+  }
+  t3PathCache.set(key, pts);
+  return pts;
+}
+
+function findApproachTarget(o, fallback){
+  if(!o) return { x:fallback.x, z:fallback.z, angle:null };
+  const cx=o.x+o.w/2, cz=o.y+o.h/2;
+  if(!t3Nav) return { x:cx, z:cz, angle:null };
+
+  const rad=-(o.rot||0)*Math.PI/180, cs=Math.cos(rad), sn=Math.sin(rad);
+  const hw=o.w/2, hh=o.h/2, off=0.38;
+  // 4辺の外側候補（長辺側優先）
+  const localCands=[[0, hh+off],[0, -(hh+off)],[hw+off, 0],[-(hw+off), 0]];
+  let best=null, bestScore=1e9;
+  for(const [lx,lz] of localCands){
+    const wx=cx+lx*cs+lz*sn, wz=cz-lx*sn+lz*cs;
+    if(wx<0.15 || wx>t3Nav.rW-0.15 || wz<0.15 || wz>t3Nav.rH-0.15) continue;
+    const fc=findNearestFreeCell(t3Nav, wx, wz);
+    const fp=navCellCenter(t3Nav, fc.gx, fc.gz);
+    const dEdge=Math.hypot(fp.x-wx, fp.z-wz);
+    const dCen=Math.hypot(fp.x-t3Nav.rW/2, fp.z-t3Nav.rH/2);
+    const sc=dEdge*3 + dCen*0.15;
+    if(sc<bestScore){ bestScore=sc; best=fp; }
+  }
+  if(!best){
+    const fc=findNearestFreeCell(t3Nav, cx, cz);
+    best=navCellCenter(t3Nav, fc.gx, fc.gz);
+  }
+  return { x:best.x, z:best.z, angle:Math.atan2(cx-best.x, cz-best.z) };
+}
+
+function computeSeatPose(sx, sz, fallbackRotDeg, stand){
+  let best=null, bestD=1.25;
+  for(const d of t3Desks){
+    const cp=closestPtOnObj(sx, sz, d);
+    if(cp.dist < bestD){ bestD=cp.dist; best={ d, cp }; }
+  }
+  if(!best){
+    return { x:sx, z:sz, rotRad:-THREE.MathUtils.degToRad(fallbackRotDeg||0), stand };
+  }
+  let seatX=sx, seatZ=sz;
+  const { cp } = best;
+  const minClear = stand ? 0.28 : 0.22;
+  if(cp.dist < minClear){
+    let vx=sx-cp.x, vz=sz-cp.z, vl=Math.hypot(vx, vz);
+    if(vl < 1e-4){ vx=sx-cp.cx; vz=sz-cp.cz; vl=Math.hypot(vx, vz); }
+    if(vl < 1e-4){ vx=0; vz=1; vl=1; }
+    seatX = cp.x + (vx/vl)*minClear;
+    seatZ = cp.z + (vz/vl)*minClear;
+  }
+  const rotRad = Math.atan2(cp.x - seatX, cp.z - seatZ);
+  return { x:seatX, z:seatZ, rotRad, stand };
+}
+
 function pathLen3(p){ let d=0; for(let i=1;i<p.length;i++)d+=Math.hypot(p[i].x-p[i-1].x,p[i].z-p[i-1].z); return d; }
 
 function ptOnPath3(path,frac){
@@ -216,17 +415,18 @@ function ptOnPath3(path,frac){
   const n=path.length-1;
   return{x:path[n].x,z:path[n].z,angle:Math.atan2(path[n].x-path[n-1].x,path[n].z-path[n-1].z)};
 }
+
 function buildSchedule3(person,seatPos,rng){
-  const meta=TACTICS3[person.role]; const segs=[]; let t=0,pos=seatPos;
+  const meta=TACTICS3[person.role]; const segs=[]; let t=0, pos={x:seatPos.x,z:seatPos.z};
   const ls=190+(person.idx%9)*13+rng()*12, ld=40+rng()*15;
-  function pw(to){if(t>=540)return;const p=buildPath3(pos,to);const dur=Math.max(0.4,pathLen3(p)/WALK_SPEED3);const t1=Math.min(540,t+dur);segs.push({type:'walk',path:p,t0:t,t1});t=t1;pos=to;}
-  function ps(state,at,dur){if(t>=540||dur<=0)return;const t1=Math.min(540,t+dur);segs.push({type:'stat',state,pos:at,t0:t,t1});t=t1;pos=at;}
+  function pw(to){if(t>=540)return;const p=buildPath3(pos,to);const dur=Math.max(0.4,pathLen3(p)/WALK_SPEED3);const t1=Math.min(540,t+dur);segs.push({type:'walk',path:p,t0:t,t1});t=t1;pos={x:to.x,z:to.z};}
+  function ps(state,at,dur){if(t>=540||dur<=0)return;const t1=Math.min(540,t+dur);segs.push({type:'stat',state,pos:{x:at.x,z:at.z},angle:(at.angle!=null?at.angle:null),t0:t,t1});t=t1;pos={x:at.x,z:at.z};}
   let first=true;
   while(t<540){
     let dd=first?(3+(person.idx%7)*2.5+rng()*3):(meta.deskMin+rng()*(meta.deskMax-meta.deskMin));
     first=false;
     if(t<ls&&t+dd>ls)dd=ls-t;
-    if(dd>0.3){if(Math.abs(pos.x-seatPos.x)>.01||Math.abs(pos.z-seatPos.z)>.01)pw(seatPos);ps('DESK',seatPos,dd);}
+    if(dd>0.3){if(Math.hypot(pos.x-seatPos.x,pos.z-seatPos.z)>.02)pw(seatPos);ps('DESK',seatPos,dd);}
     if(t>=540)break;
     if(Math.abs(t-ls)<.8&&ls<540){pw(t3Target.door);ps('OUT',t3Target.door,ld);pw(seatPos);continue;}
     if(t>=540)break;
@@ -237,7 +437,7 @@ function buildSchedule3(person,seatPos,rng){
 function sampleSched3(segs,min){
   for(const s of segs){
     if(min>=s.t0&&min<=s.t1){
-      if(s.type==='stat') return{pos:s.pos,state:s.state,moving:false,angle:null};
+      if(s.type==='stat') return{pos:s.pos,state:s.state,moving:false,angle:s.angle};
       const f=s.t1>s.t0?(min-s.t0)/(s.t1-s.t0):0;
       const pt=ptOnPath3(s.path,f);
       return{pos:{x:pt.x,z:pt.z},state:'WALK',moving:true,angle:pt.angle};
@@ -342,15 +542,26 @@ function opModelEntry(file){
   return e;
 }
 function opMakeModel(e,rule,o){
-  const n=Math.max(1,(rule.repeatX|0)||1), w=o.w/n, d=Math.max(o.h,.05), root=new THREE.Group();
-  for(let i=0;i<n;i++){
-    const inner=e.tpl.clone(true); inner.position.set(-e.cx,-e.minY,-e.cz);
-    const holder=new THREE.Group(); holder.add(inner);
-    holder.scale.set(w/e.sx,1,d/e.sz);
-    holder.position.x=-o.w/2+w*(i+.5); root.add(holder);
+  const nx=Math.max(1,(rule.repeatX|0)||1), ny=Math.max(1,(rule.repeatY|0)||1);
+  const fx=rule.flipX?-1:1, fz=rule.flipZ?-1:1;
+  const w=o.w/nx, d=Math.max(o.h,.05), root=new THREE.Group();
+  for(let iy=0;iy<ny;iy++){
+    for(let ix=0;ix<nx;ix++){
+      const inner=e.tpl.clone(true); inner.position.set(-e.cx,-e.minY,-e.cz);
+      const holder=new THREE.Group(); holder.add(inner);
+      holder.scale.set(fx*w/e.sx,1,fz*d/e.sz);
+      holder.position.set(-o.w/2+w*(ix+.5),e.sy*iy,0); root.add(holder);
+    }
   }
   root.rotation.y=-THREE.MathUtils.degToRad(o.rot||0)+THREE.MathUtils.degToRad(rule.rot||0);
-  root.traverse(c=>{ if(c.isMesh){ c.castShadow=true; c.receiveShadow=true; } });
+  root.traverse(c=>{
+    if(c.isMesh){
+      c.castShadow=true; c.receiveShadow=true;
+      if(fx*fz<0){
+        c.material=Array.isArray(c.material)?c.material.map(m=>{const cm=m.clone();cm.side=THREE.DoubleSide;return cm;}):(()=>{const cm=c.material.clone();cm.side=THREE.DoubleSide;return cm;})();
+      }
+    }
+  });
   return root;
 }
 function disposeGrp(g){ while(g.children.length){const c=g.children[0];g.remove(c);if(c.geometry)c.geometry.dispose();if(c.material){if(c.material.map)c.material.map.dispose();c.material.dispose();}} }
@@ -495,14 +706,14 @@ function updatePeople3(){
         rig.armL.rotation.x=-sw*0.75; rig.armR.rotation.x=sw*0.75;
         p.label.position.set(s.pos.x,1.92,s.pos.z);
       } else if(s.state==='DESK' && !p.seatPos.stand){
-        p.mesh.rotation.y=-THREE.MathUtils.degToRad(p.seatPos.rot||0);
+        p.mesh.rotation.y=p.seatPos.rotRad;
         rig.hips.position.set(0,0.52,-0.04);
         rig.legL.rotation.x=-1.48; rig.kneeL.rotation.x=1.42;
         rig.legR.rotation.x=-1.48; rig.kneeR.rotation.x=1.42;
         rig.armL.rotation.x=-0.55; rig.armR.rotation.x=-0.55;
         p.label.position.set(s.pos.x,1.60,s.pos.z);
       } else {
-        p.mesh.rotation.y=(s.state==='DESK')?-THREE.MathUtils.degToRad(p.seatPos.rot||0):(p.lastAngle!=null?p.lastAngle:0);
+        p.mesh.rotation.y=(s.state==='DESK')?p.seatPos.rotRad:(s.angle!=null?s.angle:(p.lastAngle!=null?p.lastAngle:0));
         rig.hips.position.set(0,0.85,0);
         rig.legL.rotation.x=0; rig.kneeL.rotation.x=0;
         rig.legR.rotation.x=0; rig.kneeR.rotation.x=0;
@@ -525,7 +736,9 @@ function rebuildPeople3(){
       const d=Math.hypot(c.x-sp.x, c.z-sp.z);
       if(d<bestD){ bestD=d; bestChair=c; }
     }
-    return bestChair ? {x:bestChair.x, z:bestChair.z, rot:bestChair.rot, stand:false} : {x:sp.x, z:sp.z, rot:sp.rot, stand:true};
+    return bestChair
+      ? computeSeatPose(bestChair.x, bestChair.z, bestChair.rot, false)
+      : computeSeatPose(sp.x, sp.z, sp.rot, true);
   });
   const cnt=activeSeats.length;
   document.getElementById('sim3d-scount').textContent=cnt;
@@ -537,7 +750,7 @@ function rebuildPeople3(){
     const role=ROLE_CYCLE3[i%ROLE_CYCLE3.length];
     const name=NAMES3[i%NAMES3.length];
     const color=hue3(i);
-    const p={name,role,idx:i,seatPos:seat,color,lastAngle:-THREE.MathUtils.degToRad(seat.rot||0)};
+    const p={name,role,idx:i,seatPos:seat,color,lastAngle:seat.rotRad};
     const rng=mulberry32_3(1000+i*97);
     p.schedule=buildSchedule3(p,seat,rng);
     p.mesh=makePersonMesh3(color,i);
@@ -623,7 +836,7 @@ function applyTimeLighting(){
     if(t3Hemi){ t3Hemi.color.setHex(0x9ab8ff); t3Hemi.groundColor.setHex(0x1e1a14); t3Hemi.intensity=0.26; }
     if(t3Sun){ t3Sun.color.setHex(0x7aa2ff); t3Sun.intensity=0.15; t3Sun.position.set(rW*0.5, 6, rH*0.2); }
     if(t3RoomLight){ t3RoomLight.color.setHex(0xfff2d6); t3RoomLight.intensity=1.10; }
-  } else { // noon
+  } else {
     t3Scene.background = new THREE.Color(th.bg);
     if(t3Ambient){ t3Ambient.color.setHex(0xffffff); t3Ambient.intensity=0.55; }
     if(t3Hemi){ t3Hemi.color.setHex(0xdfe9ff); t3Hemi.groundColor.setHex(0x30291f); t3Hemi.intensity=0.45; }
@@ -646,26 +859,6 @@ function apply3DTheme(){
       t3Scene.add(t3GridMesh);
     }
   }
-  const panel3d = document.getElementById('panel-3d');
-  const sim3d   = document.getElementById('sim-3d');
-  const hint3d  = document.getElementById('hint-3d');
-  if(isLight){
-    if(panel3d) panel3d.style.background = 'rgba(240,242,245,0.92)';
-    if(sim3d)   sim3d.style.background   = 'rgba(240,242,245,0.92)';
-    document.querySelectorAll('.btn3d').forEach(b=>{
-      b.style.background = b.classList.contains('active') ? '#3a6ea8' : 'rgba(240,242,245,0.92)';
-      b.style.color = b.classList.contains('active') ? '#fff' : '#334';
-      b.style.borderColor = '#ccd';
-    });
-    document.querySelectorAll('.ly3d-row').forEach(r=>r.style.color='#334');
-    if(hint3d){ hint3d.style.background='rgba(240,242,245,0.85)'; hint3d.style.color='#6677aa'; }
-  } else {
-    if(panel3d) panel3d.style.background = '';
-    if(sim3d)   sim3d.style.background   = '';
-    document.querySelectorAll('.btn3d').forEach(b=>{ b.style.background=''; b.style.color=''; b.style.borderColor=''; });
-    document.querySelectorAll('.ly3d-row').forEach(r=>r.style.color='');
-    if(hint3d){ hint3d.style.background=''; hint3d.style.color=''; }
-  }
   applyTimeLighting();
 }
 
@@ -675,6 +868,7 @@ function buildRoom3D(roomData,opts){
   window._op3dRoom=roomData;
 
   t3PickAbles=[]; t3LabelSprites=[]; t3Seats=[]; t3SpawnPoints=[];
+  t3Desks=[]; t3PathCache.clear();
   Object.values(t3Groups).forEach(g=>disposeGrp(g));
   if(t3WallGroup){ disposeGrp(t3WallGroup); t3Scene.remove(t3WallGroup); }
 
@@ -702,6 +896,7 @@ function buildRoom3D(roomData,opts){
   const RE_MID_STAGE=/デスクマット|モニター台|モニタースタンド|プロジェクター台/;
   const RE_SURFACE=/デスク|机|テーブル|作業台|カウンター|キャビネット|本棚|書庫|シェルフ|ロッカー|冷蔵庫|袖机|ワゴン|パレット|給湯室|キッチン|流し台|シンク|台$/;
   const RE_TABLETOP=/ノートPC|タブレット|スマホ|スマートフォン|デスクトップPC|Mac mini|Raspberry|ドッキング|USBハブ|モニター|プロジェクター|キーボード|マウス|テンキー|トラックパッド|ペンタブ|ゲームパッド|プリンタ|インクジェット|複合機|コピー機|スキャナ|SC$|ラベル|ルーター|アクセスポイント|スイッチ|NAS|UPS|ONU|モデム|カメラ|スピーカー|SPK|ヘッドセット|マイク|スイッチャー|キャプチャ|電話|FAX|PBX|インターホン|無線機|電源タップ|ケーブル|ACアダプタ|充電|書類トレー|ファイルBOX|カレンダー|レタートレー|ペン立て|ステープラー|電卓|シール貼り|ノギス|マルチメーター|オシロスコープ|温湿度計|ICテスター|CD\/DVD|メディアBOX|鍵BOX|金庫\(小\)|ゴミ箱\(卓上\)|マガジンラック|電子レンジ|コーヒーメーカー|電気ポット|ポット|観葉植物 小|時計|段ボール|資材コンテナ|工具箱/;
+  const RE_DESK_FACE=/デスク|机|作業机|テーブル|作業台|カウンター|ミーティング/;
 
   function ptInFootprint3(px,pz,b){
     const bx=b.x+b.w/2, bz=b.y+b.h/2, r=-THREE.MathUtils.degToRad(b.rot||0);
@@ -714,7 +909,7 @@ function buildRoom3D(roomData,opts){
     const spec=objSpec3(o);
     const mrule=(spec.kind==='solid'||spec.kind==='chair'||spec.kind==='door')?opModelRule(o):null;
     const ment=mrule?opModelEntry(mrule.file):null;
-    const actualH=(ment&&ment.state==='ready')?ment.sy:spec.height;
+    const actualH=(ment&&ment.state==='ready')?ment.sy*Math.max(1,(mrule&&mrule.repeatY|0)||1):spec.height;
     const nm=(o.defName||o.name||'').trim();
     let stage=9;
     if(spec.elevation===0&&spec.kind==='solid'){
@@ -740,7 +935,20 @@ function buildRoom3D(roomData,opts){
     if(top>0) it.elev=top;
   });
 
-  items3.forEach(({o,spec,ment,mrule,elev})=>{
+  // 障害物リストと机リストを収集してナビグリッド構築
+  const navObstacles=[];
+  items3.forEach(({o,spec,actualH,elev})=>{
+    const txt=(o.defName||'')+(o.name||'')+(o.label||'');
+    if(spec.kind==='solid' && elev===0 && RE_DESK_FACE.test(txt) && !/デスクマット/.test(txt)){
+      t3Desks.push(o);
+    }
+    if((spec.kind==='solid'||spec.kind==='wall'||spec.kind==='board') && elev<1.2 && elev+actualH>0.25){
+      navObstacles.push(o);
+    }
+  });
+  t3Nav = createNavGrid(rW, rH, navObstacles);
+
+  items3.forEach(({o,spec,ment,mrule,actualH,elev})=>{
     const cx=o.x+o.w/2, cz=o.y+o.h/2;
     if(spec.kind==='spawn'){ t3SpawnPoints.push({x:cx,z:cz,rot:(o.rot||0)}); return; }
     let mesh=null;
@@ -751,7 +959,7 @@ function buildRoom3D(roomData,opts){
       (o.layerId===3?t3Groups.outlet:t3Groups.furniture).add(mo);
       if(spec.kind==='chair') t3Seats.push({x:cx,z:cz,rot:(o.rot||0)});
       const spr0=makeSprite3(o.label||o.defName,'rgba(20,25,32,0.85)');
-      spr0.position.set(cx,elev+ment.sy+.28,cz); spr0.visible=t3AlwaysLabels;
+      spr0.position.set(cx,elev+actualH+.28,cz); spr0.visible=t3AlwaysLabels;
       t3Scene.add(spr0); t3LabelSprites.push(spr0);
       return;
     }
@@ -814,13 +1022,17 @@ function buildRoom3D(roomData,opts){
     t3Groups.line.add(new THREE.Line(geo,m));
   });
 
-  function findTgt(re,fallback){ const h=roomData.objects.find(o=>re.test((o.defName||'')+(o.label||''))); return h?{x:h.x+h.w/2,z:h.y+h.h/2}:fallback; }
+  function findObj(re){ return roomData.objects.find(o=>re.test((o.defName||'')+(o.label||''))); }
   const cen={x:rW/2,z:rH/2};
+  const doorBase=doors.length?{x:doors[0].x+(doors[0].w||.9)/2>rW/2?rW-.35:.35,z:Math.min(Math.max(doors[0].y+(doors[0].h||.9)/2,.3),rH-.3)}:{x:.35,z:rH/2};
   t3Target={
-    copier:findTgt(/コピー機|複合機|プリンタ/,cen), workbench:findTgt(/作業台/,cen),
-    meeting:findTgt(/会議テーブル|ミーティング/,cen), pantry:findTgt(/冷蔵庫|洗面台/,cen),
-    locker:findTgt(/ロッカー|更衣/,cen), board:findTgt(/掲示板|ホワイトボード/,cen),
-    door:doors.length?{x:doors[0].x+(doors[0].w||.9)/2>rW/2?rW-.35:.35,z:Math.min(Math.max(doors[0].y+(doors[0].h||.9)/2,.3),rH-.3)}:{x:.35,z:rH/2}
+    copier:    findApproachTarget(findObj(/コピー機|複合機|プリンタ/), cen),
+    workbench: findApproachTarget(findObj(/作業台/), cen),
+    meeting:   findApproachTarget(findObj(/会議テーブル|ミーティング/), cen),
+    pantry:    findApproachTarget(findObj(/冷蔵庫|洗面台/), cen),
+    locker:    findApproachTarget(findObj(/ロッカー|更衣/), cen),
+    board:     findApproachTarget(findObj(/掲示板|ホワイトボード/), cen),
+    door:      { x:doorBase.x, z:doorBase.z, angle:doors.length?Math.atan2((doors[0].x+(doors[0].w||.9)/2)-doorBase.x,(doors[0].y+(doors[0].h||.9)/2)-doorBase.z):null }
   };
 
   if(!(opts&&opts.keepCam)){
@@ -956,7 +1168,11 @@ function initThreeEngine(){
     document.getElementById('btn3d-play').classList.toggle('active',t3SimPlaying);
   };
   document.querySelectorAll('.spd3d .btn3d').forEach(b=>{
-    b.onclick=()=>{ t3SimSpeed=parseFloat(b.dataset.spd); document.querySelectorAll('.spd3d .btn3d').forEach(x=>x.classList.remove('active')); b.classList.add('active'); };
+    b.addEventListener('click',()=>{
+      t3SimSpeed=parseFloat(b.dataset.spd);
+      document.querySelectorAll('.spd3d .btn3d').forEach(x=>x.classList.remove('active'));
+      b.classList.add('active');
+    });
   });
   document.getElementById('sim3d-slider').oninput=()=>{
     t3SimMin=parseFloat(document.getElementById('sim3d-slider').value);

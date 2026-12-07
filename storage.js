@@ -48,7 +48,7 @@ function validateState(raw){
       x:o.x,y:o.y,w:o.w,h:o.h,
       rot:(_isNum(o.rot)&&Math.abs(o.rot)<=3600)?o.rot:0,
       color:_col(o.color,'#4a90d9'),
-      round:!!o.round,isWindow:!!o.isWindow,isDoor:!!o.isDoor,doorArc:!!o.doorArc,isStair:!!o.isStair};
+      round:!!o.round,isWindow:!!o.isWindow,isDoor:!!o.isDoor,doorArc:!!o.doorArc,doorFlip:!!o.doorFlip,isStair:!!o.isStair};
     if(o.isComment) c.isComment=true;
     if(o.isSpawn) c.isSpawn=true;
     if(typeof o.name==='string') c.name=o.name.slice(0,80);
