@@ -113,3 +113,12 @@ Office Planner用の3Dモデル(.glb)をPython(trimesh / pygltflib 等)で生成
 - 表現: PBRマテリアル(baseColor / metallic / roughness)の色分けとシンプルなプリミティブ構成でディテールを表現し、ファイルサイズは100KB以下に抑えること
 - 上面: 卓上物を載せる家具の場合、天板の上面を平らにし、天板より上に余計な突起を作らないこと
 ```
+
+---
+
+## ライセンス
+
+All Rights Reserved — 詳細は [LICENSE](LICENSE) をご覧ください。
+
+- 本ソフトウェアの著作権は `umimya3` に帰属します。公開ページ上での利用を除き、事前の許可なく複製・改変・再配布・商用利用することを禁止します。
+- 同梱している Three.js（`three.min.js` / `GLTFLoader.js`）は MIT License の下で提供されています。
