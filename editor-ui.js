@@ -55,11 +55,12 @@ function isLayerVisible(lid){ const l=layers.find(x=>x.id===lid); return l?l.vis
 window.isLayerVisible = isLayerVisible;
 
 function migrateLayerIds(){
+  const structSet=typeof STRUCT_DEFS!=='undefined'?new Set(STRUCT_DEFS.map(d=>d.name)):null;
   for(const o of objects){
-    const nm=(o.defName||'')+(o.name||'');
-    if(o.isSpawn||/人物スポーン/.test(nm)) o.layerId=5;
-    else if(o.layerId===5 && /ゴミ箱|ロッカー/.test(nm)) o.layerId=1;
-    else if(o.layerId==null) o.layerId=(o.isWindow||o.isDoor||o.isStair)?2:1;
+    const nm=(o.defName||'')+(o.name||''), dn=o.defName||o.name||'';
+    const isStruct=!!(o.isWindow||o.isDoor||o.isStair||(structSet&&structSet.has(dn)));
+    if(o.isSpawn||/人物スポーン/.test(nm)||o.isComment) o.layerId=5;
+    else if(o.layerId===5||o.layerId==null) o.layerId=isStruct?2:1;
   }
   for(const ln of lines){
     if(ln.layerId==null){
